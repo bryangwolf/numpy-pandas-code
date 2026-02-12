@@ -1,245 +1,608 @@
-import pandas as pd
+"""
+Build 0: Data Analysis Pipeline (SOLUTION KEY for grading)
+
+This file provides:
+- Completed code for BLANK 1 ... BLANK 10
+- Full implementations of:
+    * missingness_table(df)
+    * multiple_linear_regression(df, outcome, predictors=None)
+
+Note: This solution uses ONLY numpy/pandas for regression (np.linalg.lstsq),
+so it should run in most environments without extra dependencies.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Optional, Tuple, List, Dict, Any
+
 import numpy as np
+import pandas as pd
 import matplotlib.pyplot as plt
-import statsmodels.formula.api as smf
-import os
 
-# set working directory
-os.chdir(
-    "/Users/jrose01/Documents/AI for Data Analysis Course/2026 course development materials/Exercises/numpy-pandas-code"
-)
+# -----------------------------
+# Utilities
+# -----------------------------
 
 
-# OR
-# os.chdir('C:\\Users\\jrose01\\Documents\\AI for Data Analysis Course\\2026 course development materials\\Exercises\\numpy-pandas-code')
-
-# ----------------------------------
-# PANDAS BASICS
-# ----------------------------------
-
-# read in the data
-df = pd.read_csv("penguins.csv")
+def ensure_dirs(reports: Path) -> None:
+    """Create output folders."""
+    # BLANK 1
+    (reports / "figures").mkdir(parents=True, exist_ok=True)
 
 
-def dataframe_overview(df: pd.DataFrame) -> dict:
-    """
-    Return basic information about a DataFrame.
+def read_data(path: Path) -> pd.DataFrame:
+    """Read a CSV file into a DataFrame with basic error handling."""
+    # BLANK 2
+    if not path.exists():
+        raise FileNotFoundError(f"CSV not found: {path}")
 
-    """
+    # BLANK 3
+    df = pd.read_csv(path)
 
-    n_rows = df.shape[0]
-    n_columns = df.shape[1]
+    if df.empty:
+        raise ValueError("Loaded dataframe is empty.")
+    return df
 
-    # column names
-    columns = list(df.columns)
 
-    # Create a dictionary with the missing rate for each column
-    # df.isna() returns a dataframe with boolean values (T/F) for each cell)
-    # numeric values: True = 1, False = 0
-    missing_rate = df.isna().mean().to_dict()
-
-    # Return everything in a dictionary so it is easy to reuse later
+def basic_profile(df: pd.DataFrame) -> dict:
+    """Return a basic JSON-serializable profile of the dataset."""
     return {
-        "n_rows": n_rows,
-        "n_columns": n_columns,
-        "columns": columns,
-        "missing_rate": missing_rate,
+        "n_rows": int(df.shape[0]),
+        "n_cols": int(df.shape[1]),
+        # BLANK 4
+        "columns": df.columns.tolist(),
+        "dtypes": {c: str(df[c].dtype) for c in df.columns},
+        "n_missing_total": int(df.isna().sum().sum()),
+        "missing_by_col": df.isna().sum().to_dict(),
+        "memory_mb": float(df.memory_usage(deep=True).sum() / (1024**2)),
     }
 
 
-# run the function
-dataframe_overview(df)
+def split_columns(df: pd.DataFrame) -> Tuple[List[str], List[str]]:
+    """Identify and split numeric vs categorical columns."""
+    # BLANK 5
+    numeric_cols = df.select_dtypes(include=["number"]).columns.tolist()
 
-# ----------------------------------
-# NUMPY BASICS
-# ----------------------------------
+    # Treat everything else as categorical (for Build0 simplicity)
+    cat_cols = [c for c in df.columns if c not in numeric_cols]
+    return numeric_cols, cat_cols
 
 
-def numeric_summary(values: np.ndarray) -> dict:
+# -----------------------------
+# Summaries
+# -----------------------------
+
+
+def summarize_numeric(df: pd.DataFrame, numeric_cols: List[str]) -> pd.DataFrame:
+    """Compute descriptive statistics for numeric columns."""
+    if not numeric_cols:
+        return pd.DataFrame(
+            columns=[
+                "column",
+                "count",
+                "mean",
+                "std",
+                "min",
+                "p25",
+                "median",
+                "p75",
+                "max",
+            ]
+        )
+
+    # BLANK 6
+    summary = df[numeric_cols].describe(percentiles=[0.25, 0.5, 0.75]).T
+
+    summary = summary.rename(columns={"50%": "median", "25%": "p25", "75%": "p75"})
+    summary.insert(0, "column", summary.index)
+    summary.reset_index(drop=True, inplace=True)
+    return summary
+
+
+def summarize_categorical(
+    df: pd.DataFrame, cat_cols: List[str], top_k: int = 10
+) -> pd.DataFrame:
+    """Compute descriptive statistics for categorical columns."""
+    rows = []
+    for c in cat_cols:
+        series = df[c].astype("string")
+        n = int(series.shape[0])
+        n_missing = int(series.isna().sum())
+        n_unique = int(series.nunique(dropna=True))
+
+        # BLANK 7
+        top = series.value_counts(dropna=True).head(top_k)
+
+        rows.append(
+            {
+                "column": c,
+                "count": n,
+                "missing": n_missing,
+                "unique": n_unique,
+                "top_values": "; ".join([f"{idx} ({val})" for idx, val in top.items()]),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+# -----------------------------
+# REQUIRED: Student-built functions
+# -----------------------------
+def missingness_table(df: pd.DataFrame) -> pd.DataFrame:
+    # Calculate missing rate (fraction missing) for each column
+    missing_rate = df.isna().mean()
+
+    # Calculate missing count for each column
+    missing_count = df.isna().sum()
+
+    # Create the output DataFrame
+    miss_df = pd.DataFrame(
+        {
+            "column": missing_rate.index,
+            "missing_rate": missing_rate.values,
+            "missing_count": missing_count.values,
+        }
+    )
+
+    # Sort by missing_rate in descending order
+    miss_df = miss_df.sort_values("missing_rate", ascending=False)
+
+    return miss_df
+
+
+def missingness_table(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Compute basic statistics for a numeric array.
+    Create a missingness table.
 
-    This function assumes:
-    - values is already numeric
-    - values contains no missing data
+    Returns a DataFrame with columns:
+    column, missing_rate, missing_count
+    sorted by missing_rate descending.
     """
-    # np.mean computes the average
-    mean = np.mean(values)
+    missing_rate = df.isna().mean()
+    missing_count = df.isna().sum()
 
-    # np.std computes the standard deviation
-    std = np.std(values)
+    out = pd.DataFrame(
+        {
+            "column": missing_rate.index.astype(str),
+            "missing_rate": missing_rate.values.astype(float),
+            "missing_count": missing_count.values.astype(int),
+        }
+    ).sort_values("missing_rate", ascending=False, ignore_index=True)
 
-    # np.min and np.max give the range
-    min_val = np.min(values)
-    max_val = np.max(values)
-
-    # Convert numpy values to Python floats for cleaner output
-    return {
-        "mean": float(mean),
-        "std": float(std),
-        "min": float(min_val),
-        "max": float(max_val),
-    }
+    return out
 
 
-# run the function
-numeric_summary(df["flipper_length_mm"].dropna().values)
-
-# ----------------------------------
-# PANDAS & NUMPY COMBINED
-# ----------------------------------
+def _is_numeric_series(s: pd.Series) -> bool:
+    """Helper: check numeric dtype."""
+    return pd.api.types.is_numeric_dtype(s)
 
 
-def summarize_column(df: pd.DataFrame, column: str) -> dict:
+def multiple_linear_regression(
+    df: pd.DataFrame, outcome: str, predictors: Optional[List[str]] = None
+) -> Dict[str, Any]:
     """
-    Compute summary statistics for one numeric column in a DataFrame.
+    Fit multiple linear regression using least squares (numpy).
 
-    pandas:
-    - selects the column
-    - handles missing values
-
-    numpy:
-    - computes the statistics
+    - outcome must be numeric
+    - predictors optional:
+        if None -> all numeric columns except outcome
+    - drops rows with missing values in outcome/predictors
+    - returns JSON-safe dictionary
     """
-
-    # Always check that the column exists
-    if column not in df.columns:
-        raise ValueError(f"Column '{column}' not found.")
-
-    # Select the column and remove missing values
-    series = df[column].dropna()
-
-    # Convert the pandas Series into a numpy array
-    values = series.to_numpy()
-
-    # Use numpy to compute statistics
-    mean = np.mean(values)
-    std = np.std(values)
-
-    return {
-        "column": column,
-        "mean": float(mean),
-        "std": float(std),
-        "n": len(values),  # number of non-missing observations
-    }
-
-
-# run the function
-summarize_column(df, "body_mass_g")
-
-# ----------------------------------
-# MATPLOTLIB BASICS
-# ----------------------------------
-
-
-def plot_histogram(
-    df: pd.DataFrame, column: str
-) -> None:  # expect a dataframe and a string column name, return nothing
-    """
-    Plot a histogram for a numeric column.
-
-    This function does NOT return any output data.
-    Its purpose is to create a visual output.
-    """
-
-    # Check that the column exists
-    if column not in df.columns:
-        raise ValueError(f"Column '{column}' not found.")
-
-    # check that the column is numeric
-    if not pd.api.types.is_numeric_dtype(df[column]):
-        raise ValueError(f"Column '{column}' is not numeric.")
-
-    # Create a new figure so plots don't overlap
-    # This is important when creating multiple plots in a loop or script
-    plt.figure()
-
-    # Plot the histogram using non-missing values
-    plt.hist(df[column].dropna(), bins=20)
-
-    # Label the plot so it is interpretable
-    plt.xlabel(column)
-    plt.ylabel("Frequency")
-    plt.title(f"Distribution of {column}")
-
-    # Display the plot
-    plt.show()
-
-
-plot_histogram(df, "bill_length_mm")
-
-# ----------------------------------
-# STATSMODELS BASICS
-# ----------------------------------
-
-
-def run_linear_regression(
-    df: pd.DataFrame,
-    outcome: str,
-    predictors: list[str],
-    standardize: bool = False,
-):
-    """
-    Fit a linear regression model.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        The dataset.
-    outcome : str
-        The dependent variable.
-    predictors : list[str]
-        Predictor variables (numeric and/or categorical).
-    standardize : bool, default False
-        If True, numeric predictors are standardized (z-scored).
-
-    """
-    # check that outcome and predictors exist
     if outcome not in df.columns:
-        raise ValueError("Outcome column not found.")
+        raise ValueError(f"Outcome column '{outcome}' not found in dataframe.")
 
-    for p in predictors:
-        if p not in df.columns:
-            raise ValueError(f"Predictor '{p}' not found.")
+    y_raw = df[outcome]
+    if not _is_numeric_series(y_raw):
+        raise ValueError(
+            f"Outcome column '{outcome}' must be numeric. Got dtype: {y_raw.dtype}"
+        )
 
-    # Check that outcome is numeric
-    if not pd.api.types.is_numeric_dtype(df[outcome]):
-        raise ValueError("Outcome column is not numeric.")
+    # Choose predictors
+    if predictors is None:
+        numeric_cols = df.select_dtypes(include=["number"]).columns.tolist()
+        predictors = [c for c in numeric_cols if c != outcome]
 
-    # --- Optional standardization (default is False) ---
-    if standardize:
-        for p in predictors:
-            # Only standardize numeric predictors
-            if pd.api.types.is_numeric_dtype(df[p]):
-                mean = df[p].mean()
-                std = df[p].std()
+    # Basic validation
+    missing_preds = [p for p in predictors if p not in df.columns]
+    if missing_preds:
+        raise ValueError(f"Predictor(s) not found: {missing_preds}")
 
-                # Avoid division by zero
-                if std == 0:
-                    raise ValueError(f"Predictor '{p}' has zero variance.")
+    # For Build0, require predictors to be numeric to keep things simple
+    non_numeric = [p for p in predictors if not _is_numeric_series(df[p])]
+    if non_numeric:
+        raise ValueError(
+            "All predictors must be numeric for this Build0 regression.\n"
+            f"Non-numeric predictors: {non_numeric}"
+        )
 
-                df[p] = (df[p] - mean) / std
+    model_df = df[[outcome] + predictors].dropna()
+    n = int(model_df.shape[0])
+    if n < 3:
+        raise ValueError("Not enough complete rows to fit regression (need >= 3).")
 
-    # --- Build formula ---
-    formula = outcome + " ~ " + " + ".join(predictors)
+    y = model_df[outcome].to_numpy(dtype=float)
 
-    # --- Fit model ---
-    results = smf.ols(formula, data=df).fit()
+    # Build X matrix with intercept
+    X_no_const = model_df[predictors].to_numpy(dtype=float)
+    X = np.column_stack([np.ones(n, dtype=float), X_no_const])
 
+    # Least squares fit
+    beta, residuals, rank, svals = np.linalg.lstsq(X, y, rcond=None)
+    intercept = float(beta[0])
+    coefs = {str(predictors[i]): float(beta[i + 1]) for i in range(len(predictors))}
+
+    # Predictions and R^2
+    y_hat = X @ beta
+    ss_res = float(np.sum((y - y_hat) ** 2))
+    ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+    r2 = float(1.0 - ss_res / ss_tot) if ss_tot > 0 else float("nan")
+
+    # Adjusted R^2: 1 - (1-R2)*(n-1)/(n-p-1)
+    p = int(len(predictors))
+    if n - p - 1 > 0 and np.isfinite(r2):
+        adj_r2 = float(1.0 - (1.0 - r2) * (n - 1) / (n - p - 1))
+    else:
+        adj_r2 = float("nan")
+
+    out: Dict[str, Any] = {
+        "outcome": str(outcome),
+        "predictors": [str(p) for p in predictors],
+        "n_rows_used": int(n),
+        "r_squared": float(r2),
+        "adj_r_squared": float(adj_r2),
+        "intercept": float(intercept),
+        "coefficients": coefs,
+    }
+    return out
+
+
+def correlations(df: pd.DataFrame, numeric_cols: List[str]) -> pd.DataFrame:
+    """Compute correlations for numeric columns."""
+    if len(numeric_cols) < 2:
+        return pd.DataFrame()
+    # BLANK 8
+    corr = df[numeric_cols].corr()
+    return corr
+
+
+# -----------------------------
+# Plots
+# -----------------------------
+
+
+def plot_missingness(miss_df: pd.DataFrame, out_path: Path, top_n: int = 30) -> None:
+    """Plot missing data in a horizontal bar chart."""
+    plot_df = miss_df.head(top_n).iloc[::-1]
+    plt.figure()
+    # BLANK 9
+    plt.barh(plot_df["column"], plot_df["missing_rate"])
+    plt.xlabel("Missing rate")
+    plt.title(f"Top {min(top_n, len(miss_df))} columns by missingness")
+    plt.tight_layout()
+    plt.savefig(out_path, dpi=200)
+    plt.close()
+
+
+def plot_corr_heatmap(corr: pd.DataFrame, out_path: Path) -> None:
+    """Create a heatmap of correlations."""
+    if corr.empty:
+        return
+    plt.figure()
+    plt.imshow(corr.values, aspect="auto")
+    plt.colorbar()
+    plt.xticks(range(len(corr.columns)), corr.columns, rotation=90, fontsize=7)
+    plt.yticks(range(len(corr.index)), corr.index, fontsize=7)
+    plt.title("Correlation heatmap (numeric columns)")
+    plt.tight_layout()
+    plt.savefig(out_path, dpi=200)
+    plt.close()
+
+
+def plot_histograms(
+    df: pd.DataFrame, numeric_cols: List[str], fig_dir: Path, max_cols: int = 12
+) -> None:
+    """Plot histograms for numeric columns."""
+    for c in numeric_cols[:max_cols]:
+        series = df[c].dropna()
+        if series.empty:
+            continue
+        plt.figure()
+        plt.hist(series, bins=30)
+        plt.title(f"Histogram: {c}")
+        plt.xlabel(c)
+        plt.ylabel("Count")
+        plt.tight_layout()
+        plt.savefig(fig_dir / f"hist_{c}.png", dpi=200)
+        plt.close()
+
+
+def plot_bar_charts(
+    df: pd.DataFrame,
+    cat_cols: List[str],
+    fig_dir: Path,
+    max_cols: int = 12,
+    top_k: int = 20,
+) -> None:
+    """Plot bar charts for categorical columns."""
+    for c in cat_cols[:max_cols]:
+        series = df[c].astype("string").dropna()
+        if series.empty:
+            continue
+        vc = series.value_counts().head(top_k)
+        plt.figure()
+        plt.bar(vc.index.astype(str), vc.values)
+        plt.title(f"Top {min(top_k, len(vc))} values: {c}")
+        plt.xticks(rotation=90, fontsize=7)
+        plt.tight_layout()
+        plt.savefig(fig_dir / f"bar_{c}.png", dpi=200)
+        plt.close()
+
+
+# -----------------------------
+# Simple model check
+# -----------------------------
+
+
+def assert_json_safe(obj, context: str = "") -> None:
+    """Assert that an object can be serialized to JSON."""
+    try:
+        json.dumps(obj)
+    except TypeError as e:
+        raise AssertionError(
+            f"Object is not JSON-serializable{': ' + context if context else ''}.\n"
+            f"Hint: Convert Pandas / NumPy types to native Python types like "
+            f"(str, int, float, list, dict).\n"
+            f"Original error: {e}"
+        )
+
+
+def target_check(df: pd.DataFrame, target: str) -> Optional[dict]:
+    """Look at a target column and return basic information about it."""
+    if target not in df.columns:
+        print(f"Column '{target}' not found.")
+        return None
+
+    y = df[target]
+
+    results: Dict[str, Any] = {}
+    results["target"] = str(target)
+    results["dtype"] = str(y.dtype)
+    results["missing_rate"] = float(y.isna().mean())
+    results["n_unique"] = int(y.nunique(dropna=True))
+
+    if y.dtype.kind in "if":
+        results["mean"] = float(y.mean())
+        results["std"] = float(y.std())
+        results["min"] = float(y.min())
+        results["max"] = float(y.max())
+    else:
+        top = y.astype(str).value_counts().head(5)
+        results["top_values"] = {str(k): int(v) for k, v in top.items()}
+
+    assert_json_safe(results, context=f"target_check output for column '{target}'")
     return results
 
 
-# run the function without standardization
-results = run_linear_regression(
-    df, outcome="body_mass_g", predictors=["bill_length_mm", "flipper_length_mm", "sex"]
-)
-results.summary()
+# ----------------
+# Main pipeline
+# ----------------
 
-# run the function with standardization
-results = run_linear_regression(
-    df,
-    outcome="body_mass_g",
-    predictors=["bill_length_mm", "flipper_length_mm", "sex"],
-    standardize=True,  # set to True to standardize numeric predictors
-)
-results.summary()
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data", type=str, required=True, help="Path to CSV file")
+    parser.add_argument(
+        "--target", type=str, default=None, help="Optional target column"
+    )
+    parser.add_argument(
+        "--outcome", type=str, default=None, help="Optional outcome for regression"
+    )
+    parser.add_argument(
+        "--predictors",
+        type=str,
+        default=None,
+        help="Optional comma-separated predictors for regression (e.g., 'age,fare')",
+    )
+    parser.add_argument(
+        "--report_dir", type=str, default="reports", help="Output directory"
+    )
+    args = parser.parse_args()
+
+    report_dir = Path(args.report_dir)
+    ensure_dirs(report_dir)
+
+    df = read_data(Path(args.data))
+    numeric_cols, cat_cols = split_columns(df)
+
+    profile = basic_profile(df)
+    miss_df = missingness_table(df)
+    num_summary = summarize_numeric(df, numeric_cols)
+    cat_summary = summarize_categorical(df, cat_cols)
+    corr = correlations(df, numeric_cols)
+
+    (report_dir / "data_profile.json").write_text(json.dumps(profile, indent=2))
+    miss_df.to_csv(report_dir / "missingness_by_column.csv", index=False)
+    num_summary.to_csv(report_dir / "summary_numeric.csv", index=False)
+    cat_summary.to_csv(report_dir / "summary_categorical.csv", index=False)
+    if not corr.empty:
+        corr.to_csv(report_dir / "correlations.csv")
+
+    plot_missingness(miss_df, report_dir / "figures" / "missingness.png")
+    plot_corr_heatmap(corr, report_dir / "figures" / "corr_heatmap.png")
+    plot_histograms(df, numeric_cols, report_dir / "figures")
+    plot_bar_charts(df, cat_cols, report_dir / "figures")
+
+    if args.target:
+        target_info = target_check(df, args.target)
+        (report_dir / "target_overview.json").write_text(
+            json.dumps(target_info, indent=2)
+        )
+
+    # Optional regression step (only runs if --outcome is provided)
+    if args.outcome:
+        preds: Optional[List[str]] = None
+        if args.predictors:
+            # BLANK 10
+            preds = [p.strip() for p in args.predictors.split(",") if p.strip()]
+
+        reg_results = multiple_linear_regression(
+            df, outcome=args.outcome, predictors=preds
+        )
+        assert_json_safe(reg_results, context="multiple_linear_regression output")
+        (report_dir / "regression_results.json").write_text(
+            json.dumps(reg_results, indent=2)
+        )
+
+    print(f"Build0 pipeline complete. Outputs saved to: {report_dir.resolve()}")
+
+
+if __name__ == "__main__":
+    main()
+
+
+def main():
+    """
+    The `main()` function is the entry point of this script.
+
+    Why do we define a main function?
+    --------------------------------
+    - It clearly separates *what the program does* from helper functions.
+    - It allows this file to be imported into another Python file without
+    automatically running the analysis.
+    - It makes the code easier to test, reuse, and later turn into tools
+    or agent workflows.
+
+    When this file is run from the command line, Python will call `main()`.
+    """
+
+    # ----------------------------------------
+    # 1. Set up command-line arguments
+    # ----------------------------------------
+    # argparse lets users control the program from the terminal
+    # without editing the code itself.
+    parser = argparse.ArgumentParser()
+
+    # Required argument: path to the dataset
+    parser.add_argument("--data", type=str, required=True, help="Path to CSV file")
+
+    # Column to treat as a target for summary checks
+    parser.add_argument("--target", type=str, default=None, help="target column")
+
+    # Outcome variable for regression
+    parser.add_argument(
+        "--outcome", type=str, default=None, help="Optional outcome for regression"
+    )
+
+    # Predictors for regression (comma-separated string)
+    parser.add_argument(
+        "--predictors",
+        type=str,
+        default=None,
+        help="Comma-separated predictors for regression (e.g., 'age,fare')",
+    )
+
+    # Directory where outputs will be saved
+    parser.add_argument(
+        "--report_dir", type=str, default="reports", help="Output directory"
+    )
+
+    # Parse all command-line arguments into a single object
+    args = parser.parse_args()
+
+    # ----------------------------------------
+    # 2. Prepare output directories
+    # ----------------------------------------
+    report_dir = Path(args.report_dir)
+
+    # Ensure the output directory (and subfolders) exist
+    ensure_dirs(report_dir)
+
+    # ----------------------------------------
+    # 3. Load data and identify column types
+    # ----------------------------------------
+    df = read_data(Path(args.data))
+
+    # Split columns into numeric vs categorical
+    numeric_cols, cat_cols = split_columns(df)
+
+    # ----------------------------------------
+    # 4. Generate summary outputs
+    # ----------------------------------------
+    profile = basic_profile(df)
+    miss_df = missingness_table(df)
+    num_summary = summarize_numeric(df, numeric_cols)
+    cat_summary = summarize_categorical(df, cat_cols)
+    corr = correlations(df, numeric_cols)
+
+    # ----------------------------------------
+    # 5. Save tabular outputs to disk
+    # ----------------------------------------
+    (report_dir / "data_profile.json").write_text(json.dumps(profile, indent=2))
+    miss_df.to_csv(report_dir / "missingness_by_column.csv", index=False)
+    num_summary.to_csv(report_dir / "summary_numeric.csv", index=False)
+    cat_summary.to_csv(report_dir / "summary_categorical.csv", index=False)
+
+    # Only save correlations if at least one exists
+    if not corr.empty:
+        corr.to_csv(report_dir / "correlations.csv")
+
+    # ----------------------------------------
+    # 6. Generate and save plots
+    # ----------------------------------------
+    plot_missingness(miss_df, report_dir / "figures" / "missingness.png")
+    plot_corr_heatmap(corr, report_dir / "figures" / "corr_heatmap.png")
+    plot_histograms(df, numeric_cols, report_dir / "figures")
+    plot_bar_charts(df, cat_cols, report_dir / "figures")
+
+    # ----------------------------------------
+    # 7. Target variable checks
+    # ----------------------------------------
+    # Only run this section if --target was provided
+    if args.target:
+        target_info = target_check(df, args.target)
+        (report_dir / "target_overview.json").write_text(
+            json.dumps(target_info, indent=2)
+        )
+
+    # ----------------------------------------
+    # 8. Regression analysis
+    # ----------------------------------------
+    # Only runs if --outcome is provided
+    if args.outcome:
+        preds: Optional[List[str]] = None
+
+        # If predictors were provided, convert the comma-separated string
+        # into a clean Python list
+        if args.predictors:
+            # BLANK 10: parse comma-separated predictors into a list of cleaned names
+            preds = [p.strip() for p in args.predictors.split(",") if p.strip()]
+
+        # Run the regression
+        reg_results = multiple_linear_regression(
+            df, outcome=args.outcome, predictors=preds
+        )
+
+        # Ensure the output can be safely saved as JSON
+        assert_json_safe(reg_results, context="multiple_linear_regression output")
+
+        # Save regression results
+        (report_dir / "regression_results.json").write_text(
+            json.dumps(reg_results, indent=2)
+        )
+
+    # ----------------------------------------
+    # 9. Final user message
+    # ----------------------------------------
+    print(f"Build0 pipeline complete. Outputs saved to: {report_dir.resolve()}")
+
+
+# ------------------------------------------------------------
+# This conditional ensures that main() only runs when this file
+# is executed directly (not when it is imported as a module).
+# ------------------------------------------------------------
+if __name__ == "__main__":
+    main()
